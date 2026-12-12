@@ -2439,6 +2439,7 @@ function VolumeDetail({ item, onEdit, onAcquire, onManagePhotos, onBack, onOpenS
           <View style={{ flex: 1 }}>
             <Text style={s.eyebrow}>{kindLabel(item.kind).toUpperCase()}</Text>
             <Text style={[s.h1, { fontSize: 23, marginTop: 4 }]}>{item.series && item.issueNumber != null ? item.series : item.title}</Text>
+            {item.subtitle?.trim() ? <Text numberOfLines={2} style={{ color: C.ink, fontSize: 15, fontStyle: 'italic', marginTop: 4 }}>{item.subtitle.trim()}</Text> : null}
             {item.issueNumber != null ? <Text style={{ color: C.accent, fontSize: 16, marginTop: 4 }}>Volume {item.issueNumber}</Text> : null}
             {authors.length ? <Text style={[s.small, { fontSize: 15, marginTop: 6 }]}>{authors.slice(0, 3).join(', ')}</Text> : null}
             <Text style={{ color: C.ok, fontWeight: '700', marginTop: 8 }}>In collezione</Text>
@@ -2475,7 +2476,7 @@ function VolumeDetail({ item, onEdit, onAcquire, onManagePhotos, onBack, onOpenS
           {tab === 'dettagli' && [
             kv('ISBN-13', item.isbn13, 'isbn', true), kv('ISBN-10', item.isbn10, 'isbn10', true), kv('ISSN', item.issn, 'issn', true),
             kv('Codice', !item.isbn13 && !item.issn && item.code ? `${item.code}${item.addon ? ` + ${item.addon}` : ''}` : undefined, 'code', true),
-            kv('Titolo', item.series && item.issueNumber != null ? item.title : undefined), kv('Titolo originale', item.originalTitle),
+            kv('Titolo', item.series && item.issueNumber != null ? item.title : undefined), kv('Sottotitolo', item.subtitle), kv('Titolo originale', item.originalTitle),
             ...people.map((p, k) => kv(roleLabel(p.role).replace('_', ' '), p.name, `p${k}`)),
             kv('Editore', item.publisher), kv('Collana', item.imprint), kv('Generi', item.genres?.join(', ')), kv('Pagine', item.pages), kv('Lingua', item.language),
           ]}
