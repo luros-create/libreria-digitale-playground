@@ -1076,6 +1076,56 @@ function completeness(i: LibraryItem): { pct: number; missing: string[] } {
 }
 const dnaCompleteness = (i: LibraryItem) => completeness(i).pct;
 
+/* ---------------- Dati comuni della serie ---------------- */
+
+const INHERIT_LABEL: Record<string, string> = {
+  publisher: 'editore', imprint: 'collana', originalLanguage: 'lingua originale', countryOfOrigin: "paese d'origine", demographic: 'target',
+  genres: 'generi', binding: 'formato', channel: 'canale', color: 'colore', language: 'lingua', dimensions: 'dimensioni',
+  contributors: 'autori', totalInSeries: 'totale volumi', kind: 'tipologia',
+};
+
+/** Campi che valgono per tutta la serie (non quelli del singolo volume come titolo, numero, codice, trama, date o prezzo). */
+const SERIES_FIELDS = [
+  'publisher', 'imprint', 'originalLanguage', 'countryOfOrigin', 'demographic', 'genres', 'binding', 'channel', 'color', 'language', 'dimensions',
+] as const;
+/** Ruoli che restano uguali da un volume all'altro; traduttore, letterista, curatore ecc. possono cambiare. */
+const SERIES_ROLES = new Set(['autore', 'sceneggiatore', 'disegnatore', 'autore_originale']);
+const empty = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
+
+/**
+ * Completa un volume con i dati comuni dei volumi della stessa serie già in collezione:
+ * riempie solo i campi vuoti, aggiunge gli autori mancanti, allinea il totale dei volumi
+ * e corregge la tipologia solo se è generica ("libro" stimato dal codice o "altro").
+ * Restituisce il volume e l'elenco dei campi completati.
+ */
+function inheritFromSeries(item: LibraryItem, collection: LibraryItem[]): { item: LibraryItem; filled: string[] } {
+  const own = seriesName(item);
+  if (!own) return { item, filled: [] };
+  const group = buildSeries([...collection.filter(i => i.id !== item.id), item]).find(s => s.items.some(i => i.id === item.id));
+  const others = (group?.items ?? []).filter(i => i.id !== item.id);
+  if (!others.length) return { item, filled: [] };
+  // Prima i volumi più completi: i loro dati sono i più affidabili.
+  others.sort((a, b) => dnaCompleteness(b) - dnaCompleteness(a));
+  const out: LibraryItem = { ...item };
+  const rec = out as unknown as Record<string, unknown>;
+  const filled: string[] = [];
+  for (const k of SERIES_FIELDS) {
+    if (!empty(rec[k])) continue;
+    const src = others.find(o => !empty((o as unknown as Record<string, unknown>)[k]));
+    if (src) { rec[k] = (src as unknown as Record<string, unknown>)[k]; filled.push(k); }
+  }
+  const have = new Set((out.contributors ?? []).map(c => normSeries(c.name)));
+  const add = others.flatMap(o => o.contributors ?? []).filter(c => SERIES_ROLES.has(c.role) && !have.has(normSeries(c.name)) && (have.add(normSeries(c.name)), true));
+  if (add.length) { out.contributors = [...(out.contributors ?? []), ...add]; filled.push('contributors'); }
+  const total = Math.max(0, ...others.map(o => o.totalInSeries ?? 0));
+  if (total > (out.totalInSeries ?? 0)) { out.totalInSeries = total; filled.push('totalInSeries'); }
+  if (out.kind === 'libro' || out.kind === 'altro') {
+    const kinds = others.map(o => o.kind).filter(k => k !== 'libro' && k !== 'altro');
+    if (kinds.length) { out.kind = kinds[0]; filled.push('kind'); }
+  }
+  return { item: out, filled };
+}
+
 /* ===== src/ui.tsx ===== */
 /* Design system "Premium Editorial" (concept UI/UX v0.0.1): superfici neutre, accento oro champagne desaturato. */
 interface Palette {
@@ -1816,6 +1866,15 @@ function Acquisition({ item, isNew, info, collection = [], onDone, onManual, onC
 
     // Serie: se esiste già con il nome breve (stesso autore o editore), si propone quello.
     if (found.series) found = { ...found, series: matchExistingSeries(found.series, { ...item, ...found, id: item.id }, collection) };
+    // Volume di una serie già in collezione: i dati comuni mancanti vengono proposti (e accettati se il campo è vuoto).
+    {
+      const merged: LibraryItem = { ...item };
+      for (const [k, v] of Object.entries(found)) if (!isEmpty(v) && k !== 'id') (merged as unknown as Record<string, unknown>)[k] = v;
+      const inh = inheritFromSeries(merged, collection);
+      const fr = found as unknown as Record<string, unknown>, ir = inh.item as unknown as Record<string, unknown>;
+      for (const k of inh.filled) if (k !== 'kind' && isEmpty(fr[k])) fr[k] = ir[k];
+      if (inh.filled.includes('kind') && (!kind || kind === 'libro' || kind === 'altro')) kind = inh.item.kind;
+    }
     const cur = item as unknown as Record<string, unknown>, nw = found as unknown as Record<string, unknown>;
     const changes: Change[] = [];
     if (cover) changes.push({ k: 'coverUrl', label: 'Copertina', from: item.coverUrl ? 'immagine attuale' : '—', to: 'nuova scansione', on: true, apply: i => ({ ...i, coverUrl: cover }) });
@@ -2328,7 +2387,8 @@ function SeriesScreen({ items, seriesKey, onOpen, onBack, onAdd }: {
   const [selected, setSelected] = useState<string | undefined>(seriesKey);
   const [picked, setPicked] = useState<number | null>(null);
   useEffect(() => { setSelected(seriesKey); setPicked(null); }, [seriesKey]);
-  const x = all.find(a => a.key === selected);
+  // La chiave può essere quella di un nome lungo unito alla serie con il nome breve: si cerca anche tra i volumi.
+  const x = all.find(a => a.key === selected) ?? all.find(a => a.items.some(i => { const n = seriesName(i); return n !== null && normSeries(n) === selected; }));
 
   if (!x) {
     return (
@@ -2443,7 +2503,7 @@ function VolumeDetail({ item, onEdit, onAcquire, onManagePhotos, onBack, onOpenS
             {item.issueNumber != null ? <Text style={{ color: C.accent, fontSize: 16, marginTop: 4 }}>Volume {item.issueNumber}</Text> : null}
             {authors.length ? <Text style={[s.small, { fontSize: 15, marginTop: 6 }]}>{authors.slice(0, 3).join(', ')}</Text> : null}
             <Text style={{ color: C.ok, fontWeight: '700', marginTop: 8 }}>In collezione</Text>
-            {serie ? <Pressable onPress={() => onOpenSeries(serie.toLowerCase())} hitSlop={8} style={{ marginTop: 8 }}><Text style={s.linkText}>Vai alla serie ›</Text></Pressable> : null}
+            {serie ? <Pressable onPress={() => onOpenSeries(normSeries(serie))} hitSlop={8} style={{ marginTop: 8 }}><Text style={s.linkText}>Vai alla serie ›</Text></Pressable> : null}
           </View>
         </View>
 
@@ -2649,7 +2709,10 @@ function Main({ onThemeChange, onWallpaperChange }: { onThemeChange: (t: Setting
 
   const persist = useCallback((next: LibraryItem[]) => { setItems(next); saveItems(next).catch(() => undefined); }, []);
 
-  const onSave = async (item: LibraryItem, parsed?: ParsedCode) => {
+  const onSave = async (input: LibraryItem, parsed?: ParsedCode) => {
+    // Se il volume appartiene a una serie già in collezione, i campi comuni ancora vuoti si completano da soli.
+    const { item, filled } = inheritFromSeries(input, items);
+    if (filled.length) setNotice(`Completato con i dati della serie: ${filled.map(k => INHERIT_LABEL[k] ?? k).join(', ')}.`);
     const exists = items.some(i => i.id === item.id);
     persist(exists ? items.map(i => (i.id === item.id ? item : i)) : [item, ...items]);
     const issn = item.issn ?? parsed?.issn;
@@ -2795,10 +2858,14 @@ function Scanner({ items, onResult, onOpenExisting }: { items: LibraryItem[]; on
     }
     // Serie già in collezione con il nome breve: si riusa quello (es. "Zombie 100" invece del titolo completo).
     if (item.series) item.series = matchExistingSeries(item.series, item, items);
+    // Volume di una serie già in collezione: eredita i dati comuni (editore, autori, tipologia, totale…).
+    const inherited = inheritFromSeries(item, items);
+    item = inherited.item;
     const info = [
       parsed.note,
       sharedBy ? `Trovato nell'archivio comune: scheda completata da ${sharedBy} ${sharedBy === 1 ? 'persona' : 'persone'}.` : '',
       results.length ? `Dati da ${results.map(r => SOURCE_LABEL[r.source]).join(' + ')}. Completezza scheda ${dnaCompleteness(item)}%. Con le foto completi edizione, stampa e sinossi.` : 'Nessun dato trovato online: acquisisci le foto o continua senza.',
+      inherited.filled.length ? `Completato con i dati della serie: ${inherited.filled.map(k => INHERIT_LABEL[k] ?? k).join(', ')}.` : '',
       dup ? `Nuova copia di "${dup.title}": la scheda si compila dai dati che hai già.` : '',
       errors.length ? `Errori: ${errors.join('; ')}` : '',
     ].filter(Boolean).join('\n');
