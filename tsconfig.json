@@ -8,6 +8,7 @@
  ],
  "include": [
   "App.tsx",
+  "T7.tsx",
   "singoli/*.tsx"
  ]
 }
