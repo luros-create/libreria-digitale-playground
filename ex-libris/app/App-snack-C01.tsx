@@ -187,6 +187,19 @@ const COMIC_PUBLISHERS = [
   'dark horse', 'idw', 'boom', 'disney', 'astorina', 'cosmo', 'edizioni npe', 'coconino', 'rw edizioni', 'lion',
 ];
 
+/** Tipi generici: "libro" è solo la stima di un ISBN 978/979, "altro" è sconosciuto. */
+const GENERIC_KINDS: ItemKind[] = ['libro', 'altro'];
+
+/**
+ * Sceglie la tipologia: quella dichiarata (archivio comune, AI) vince se è specifica;
+ * se è solo generica ("libro") e l'editore o le categorie indicano altro (es. J-POP → manga), vince la correzione.
+ */
+function bestKind(declared: ItemKind | null | undefined, refined: ItemKind): ItemKind {
+  if (declared && !GENERIC_KINDS.includes(declared)) return declared;
+  if (!GENERIC_KINDS.includes(refined)) return refined;
+  return declared ?? refined;
+}
+
 /** Raffina il tipo con i dati trovati online (editore, categorie, titolo). */
 function refineKind(parsed: ParsedCode, meta: { publisher?: string; categories?: string[]; title?: string }): ItemKind {
   const text = [meta.publisher, ...(meta.categories ?? []), meta.title].filter(Boolean).join(' ').toLowerCase();
@@ -597,7 +610,9 @@ const FIELDS = `{"title": string|null, "subtitle": string|null, "original_title"
  "channel": "libreria"|"fumetteria"|"edicola"|"digitale"|null, "binding": "brossura"|"cartonato"|"spillato"|"tankobon"|"deluxe"|"tascabile"|null,
  "color": "colori"|"bianco_e_nero"|"misto"|null, "pages": number|null, "price": string|null,
  "written_year": string|null, "first_published_date": string|null, "published_date": string|null, "printed_date": string|null, "cover_date": string|null,
- "plot": string|null, "demographic": string|null, "genres": string[]|null, "barcode": string|null, "barcode_addon": string|null}`;
+ "plot": string|null, "demographic": string|null, "genres": string[]|null, "barcode": string|null, "barcode_addon": string|null}
+"series_name" = solo il nome breve e stabile della serie, uguale per tutti i volumi (es. "Zombie 100"), senza sottotitolo né numero;
+il sottotitolo va in "subtitle". "kind": i fumetti giapponesi (anche tradotti, es. J-POP, Star Comics, Planet Manga) sono "manga".`;
 
 const PROMPTS: Record<VisionMode, string> = {
   copertina: `Sei un catalogatore esperto di libri, manga e fumetti. Guarda la foto (copertina o retro) e rispondi SOLO con questo JSON:
@@ -953,13 +968,58 @@ interface Series {
   progress: number; // 0..1
 }
 
+/** Forma di confronto di un nome di serie: minuscole, senza accenti, punteggiatura e spazi doppi. */
+const stripAccents = (v: string) => { try { return v.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch { return v; } };
+const normSeries = (name: string) =>
+  stripAccents(name).toLowerCase()
+    .replace(/[\u2010-\u2015]/g, '-').replace(/[.'"\u2018\u2019\u201c\u201d!?;_/\\*#]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** "zombie 100 - cento cose…" estende "zombie 100": stesso inizio seguito da un separatore (trattino, due punti, virgola, parentesi). */
+function extendsName(long: string, short: string): boolean {
+  if (long.length <= short.length || !long.startsWith(short)) return false;
+  return /^\s*[-:(,]/.test(long.slice(short.length));
+}
+
+/** Due volumi possono stare nella stessa serie se condividono almeno un autore o l'editore/collana. */
+function related(a: LibraryItem[], b: LibraryItem[]): boolean {
+  const names = (l: LibraryItem[]) => new Set(l.flatMap(i => [...(i.contributors ?? []).map(c => normSeries(c.name)), ...(i.authors ?? []).map(normSeries)]));
+  const houses = (l: LibraryItem[]) => new Set(l.flatMap(i => [i.publisher, i.imprint].filter((x): x is string => Boolean(x)).map(normSeries)));
+  const na = names(a), ha = houses(a);
+  return [...names(b)].some(n => na.has(n)) || [...houses(b)].some(h => ha.has(h) || [...ha].some(x => x.includes(h) || h.includes(x)));
+}
+
+/**
+ * Nome di serie da usare per un volume nuovo: se l'AI o un database restituisce il nome lungo
+ * ("Zombie 100 - Cento cose da fare prima di non-morire") e in collezione c'è già "Zombie 100"
+ * dello stesso autore o editore, si riusa quello. Altrimenti il nome resta com'è.
+ */
+function matchExistingSeries(candidate: string, volume: LibraryItem, collection: LibraryItem[]): string {
+  const c = normSeries(candidate);
+  let best: string | null = null;
+  for (const it of collection) {
+    if (it.id === volume.id) continue;
+    const name = seriesName(it);
+    if (!name) continue;
+    const n = normSeries(name);
+    if (n === c) return name;
+    if (extendsName(c, n) && related([it], [volume]) && (!best || name.length < best.length)) best = name;
+  }
+  return best ?? candidate;
+}
+
 function buildSeries(items: LibraryItem[]): Series[] {
   const groups = new Map<string, LibraryItem[]>();
   for (const it of items) {
     const name = seriesName(it);
     if (!name) continue;
-    const key = name.toLowerCase();
+    const key = normSeries(name);
     groups.set(key, [...(groups.get(key) ?? []), it]);
+  }
+  // Unisce le serie salvate con il nome lungo a quella con il nome breve (stesso autore o editore), senza toccare i dati.
+  const keys = [...groups.keys()].sort((a, b) => a.length - b.length);
+  for (const long of keys) {
+    const short = keys.find(k => k !== long && groups.has(k) && extendsName(long, k) && related(groups.get(k)!, groups.get(long)!));
+    if (short && groups.has(long)) { groups.set(short, [...groups.get(short)!, ...groups.get(long)!]); groups.delete(long); }
   }
   const out: Series[] = [];
   for (const [key, list] of groups) {
@@ -972,7 +1032,7 @@ function buildSeries(items: LibraryItem[]): Series[] {
     for (let n = 1; n <= total; n++) if (!owned.has(n)) missing.push(n);
     const ownedCount = [...owned.keys()].filter(n => n >= 1 && n <= total).length;
     out.push({
-      key, name: seriesName(list[0]) ?? key, kind: list[0].kind, publisher: list.find(i => i.publisher)?.publisher, items: list, owned,
+      key, name: list.map(seriesName).filter((n): n is string => Boolean(n)).sort((a, b) => a.length - b.length)[0] ?? key, kind: list[0].kind, publisher: list.find(i => i.publisher)?.publisher, items: list, owned,
       total, totalKnown: declared > 0, ownedCount, missing,
       duplicates: [...owned.entries()].filter(([, v]) => v.length > 1).map(([n]) => n).sort((a, b) => a - b),
       complete: declared > 0 && missing.length === 0,
@@ -1657,6 +1717,7 @@ function Editor({ initial, isNew, parsed, info, onSave, onCancel, onDelete }: {
 
 
 
+
 interface SlotInfo { k: PhotoSlot; n: string; title: string; reads: string; hint: string; mode: VisionMode }
 const SLOTS: SlotInfo[] = [
   { k: 'copertina', n: '01', title: 'Copertina', reads: 'Titolo, numero, autori', hint: 'Su un piano scuro, dritta e senza riflessi.', mode: 'copertina' },
@@ -1689,8 +1750,8 @@ interface Change { k: string; label: string; from: string; to: string; on: boole
 
 /* ---------------- Acquisizione volume ---------------- */
 
-function Acquisition({ item, isNew, info, onDone, onManual, onCancel }: {
-  item: LibraryItem; isNew: boolean; info?: string;
+function Acquisition({ item, isNew, info, collection = [], onDone, onManual, onCancel }: {
+  item: LibraryItem; isNew: boolean; info?: string; collection?: LibraryItem[];
   onDone: (i: LibraryItem) => void; onManual: (i: LibraryItem) => void; onCancel: () => void;
 }) {
   const { s, C } = useUI();
@@ -1753,10 +1814,19 @@ function Acquisition({ item, isNew, info, onDone, onManual, onCancel }: {
     }
     setBusy(null);
 
+    // Serie: se esiste già con il nome breve (stesso autore o editore), si propone quello.
+    if (found.series) found = { ...found, series: matchExistingSeries(found.series, { ...item, ...found, id: item.id }, collection) };
     const cur = item as unknown as Record<string, unknown>, nw = found as unknown as Record<string, unknown>;
     const changes: Change[] = [];
     if (cover) changes.push({ k: 'coverUrl', label: 'Copertina', from: item.coverUrl ? 'immagine attuale' : '—', to: 'nuova scansione', on: true, apply: i => ({ ...i, coverUrl: cover }) });
-    if (kind && kind !== item.kind && item.kind === 'altro') changes.push({ k: 'kind', label: 'Tipologia', from: item.kind, to: kind, on: true, apply: i => ({ ...i, kind: kind! }) });
+    // Tipologia: quella letta dalle foto, corretta con editore/collana (es. J-POP → manga).
+    // Proposta anche se il volume ha già una tipologia: accettata in automatico solo se quella attuale è generica ("libro" stimato dall'ISBN, "altro").
+    const refined = refineKind(parseCode(found.code ?? item.code ?? ''), { publisher: [found.publisher, found.imprint, item.publisher, item.imprint].filter(Boolean).join(' '), categories: found.genres, title: found.title || item.title });
+    const newKind = bestKind(kind, refined);
+    if (newKind !== item.kind && newKind !== 'altro') {
+      const generic = item.kind === 'altro' || item.kind === 'libro';
+      changes.push({ k: 'kind', label: 'Tipologia', from: item.kind, to: newKind, on: generic, apply: i => ({ ...i, kind: newKind }) });
+    }
     if (found.code && !item.code) {
       const f = found;
       changes.push({ k: 'code', label: 'Codice', from: '—', to: f.isbn13 ?? f.code!, on: true, apply: i => ({ ...i, code: f.code, addon: f.addon, category: f.category, isbn13: f.isbn13, isbn10: f.isbn10, issn: f.issn }) });
@@ -2623,7 +2693,7 @@ function Main({ onThemeChange, onWallpaperChange }: { onThemeChange: (t: Setting
   } else if (overlay?.name === 'acquisizione') {
     const o = overlay;
     content = (
-      <Acquisition key={o.item.id} item={o.item} isNew={o.isNew} info={o.info}
+      <Acquisition key={o.item.id} item={o.item} isNew={o.isNew} info={o.info} collection={items}
         onDone={i => onSave(i, o.parsed)}
         onManual={i => setOverlay({ name: 'scheda', item: i, isNew: o.isNew, parsed: o.parsed })}
         onCancel={() => setOverlay(o.isNew ? null : { name: 'volume', id: o.item.id })} />
@@ -2719,8 +2789,11 @@ function Scanner({ items, onResult, onOpenExisting }: { items: LibraryItem[]; on
     }
     if (results.length) {
       const all = results.flatMap(r => r.categories ?? []);
-      item.kind = results[0].kind ?? refineKind(parsed, { publisher: item.publisher, categories: all, title: item.title });
+      const refined = refineKind(parsed, { publisher: [item.publisher, item.imprint].filter(Boolean).join(' '), categories: all, title: item.title });
+      item.kind = bestKind(results.find(r => r.kind)?.kind, refined);
     }
+    // Serie già in collezione con il nome breve: si riusa quello (es. "Zombie 100" invece del titolo completo).
+    if (item.series) item.series = matchExistingSeries(item.series, item, items);
     const info = [
       parsed.note,
       sharedBy ? `Trovato nell'archivio comune: scheda completata da ${sharedBy} ${sharedBy === 1 ? 'persona' : 'persone'}.` : '',
