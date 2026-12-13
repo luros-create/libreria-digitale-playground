@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { type ComponentRef, type RefObject, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Dimensions, FlatList, Image, KeyboardAvoidingView, Modal, Platform, Pressable, SafeAreaView, ScrollView, Share, StatusBar as RNStatusBar, type StyleProp, StyleSheet, Text, TextInput, View, type ViewStyle, useColorScheme, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Dimensions, FlatList, Image, KeyboardAvoidingView, Modal, Platform, Pressable, SafeAreaView, ScrollView, Share, StatusBar as RNStatusBar, type StyleProp, StyleSheet, Text, TextInput, type TextStyle, View, type ViewStyle, useColorScheme, useWindowDimensions } from 'react-native';
 import { BlurTargetView, BlurView } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 import { type BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-camera';
@@ -1410,20 +1410,39 @@ const logoSource = () => (LOGO.local !== undefined ? LOGO.local : { uri: LOGO.ur
 
 /* ===== src/materials.ts ===== */
 // P000-C02 · Materiale Champagne Crystal (Liquid Glass): unica fonte dei parametri del vetro.
-// Valori iniziali dell'audit T6/T7 (non definitivi), separati per tema Light e Dark.
+// v0.0.2: tre livelli funzionali (Crystal Clear / Balanced / Dense) sopra un'unica GlassSurface.
 // Ogni schermata usa i componenti di glass.tsx: qui stanno solo i numeri, nessuna logica di disegno.
 
-/** Componenti del Design System. nav e modal sono solo riferimento: la loro applicazione spetta a interventi dedicati (C04). */
-type MaterialKind = 'panel' | 'card' | 'series' | 'search' | 'chip' | 'nav' | 'modal';
+/** Livelli funzionali del materiale. Dense è per ora solo riferimento (navigazione, modali e menu: interventi dedicati). */
+type MaterialTier = 'clear' | 'balanced' | 'dense';
+/** Componenti del Design System. nav e modal sono solo riferimento: la loro applicazione spetta a C04. */
+type MaterialKind = 'panel' | 'card' | 'series' | 'search' | 'nav' | 'modal';
 
-interface MaterialSpec {
-  /** Blur sulla scala 0–100 usata nei laboratori T6/T7 (raggio reale ≈ blur / 4 sul blur Dimezis). */
+interface TierSpec {
+  /** Blur sulla scala 0–100 usata nei laboratori T6/T7 (raggio Dimezis = blur / 4). */
   blur: number;
   /** Opacità della tinta propria del vetro, 0–100 (%). */
   opacity: number;
-  radius: number;
-  /** Ombra esterna: appoggiata (contenuti) o flottante (barre, finestre). */
-  elevation: 'rest' | 'float';
+}
+interface MaterialSpec extends TierSpec { tier: MaterialTier; radius: number; elevation: 'rest' | 'float' }
+
+/** Ruolo di ogni componente: livello, raggio e appoggio. Blur e opacità vengono dal livello. */
+const COMPONENTS: Record<MaterialKind, { tier: MaterialTier; radius: number; elevation: 'rest' | 'float' }> = {
+  card: { tier: 'clear', radius: 18, elevation: 'rest' }, // supporti delle copertine (Aggiunti recentemente)
+  panel: { tier: 'balanced', radius: 24, elevation: 'rest' }, // pannello statistico
+  search: { tier: 'balanced', radius: 18, elevation: 'rest' },
+  series: { tier: 'balanced', radius: 20, elevation: 'rest' },
+  nav: { tier: 'dense', radius: 28, elevation: 'float' },
+  modal: { tier: 'dense', radius: 28, elevation: 'float' },
+};
+
+/** Testo sopra il vetro e sopra lo sfondo: colori dedicati e protezione cromatica localizzata (alone morbido). */
+interface MaterialText {
+  ink: string; soft: string; accent: string;
+  /** Alone dietro il testo: invisibile sul vetro uniforme, separa il testo solo dove passa sopra un riflesso. */
+  halo: string; haloRadius: number;
+  /** Velo ellittico sfumato dietro i blocchi di testo (scrimAlpha 0 = non serve): colore "r,g,b", opacità al centro, sconfinamento in dp. */
+  scrim: string; scrimAlpha: number; scrimBleed: number;
 }
 
 interface MaterialTheme {
@@ -1431,45 +1450,46 @@ interface MaterialTheme {
   tint: string; edge: string; glow: string; shadow: string;
   /** Riflessi (gradiente diagonale e filo speculare) e bordo ottico/spessore, 0–1. */
   reflex: number; edgeStrength: number;
-  /** Intensità dei singoli livelli, già calibrate per il tema. */
   bodyReflexTop: number; bodyReflexBottom: number; specular: number;
   innerLight: number; innerGlow: number; innerDark: number; border: number;
   shadowFar: number; shadowNear: number;
-  specs: Record<MaterialKind, MaterialSpec>;
+  tiers: Record<MaterialTier, TierSpec>;
+  text: MaterialText;
 }
 
-const SPECS: Record<MaterialKind, MaterialSpec> = {
-  panel: { blur: 30, opacity: 20, radius: 24, elevation: 'rest' },
-  card: { blur: 20, opacity: 10, radius: 18, elevation: 'rest' },
-  series: { blur: 25, opacity: 15, radius: 20, elevation: 'rest' },
-  search: { blur: 35, opacity: 20, radius: 18, elevation: 'rest' },
-  // Controllo "Vedi tutti/tutte": valore derivato (blur della card, opacità della ricerca) per la leggibilità del testo piccolo.
-  chip: { blur: 20, opacity: 20, radius: 14, elevation: 'rest' },
-  nav: { blur: 50, opacity: 25, radius: 28, elevation: 'float' },
-  modal: { blur: 50, opacity: 35, radius: 28, elevation: 'float' },
-};
-
-// Calibrazione C02 sugli sfondi Champagne Silk (misure di contrasto nel report): rispetto ai valori di partenza
-// salgono solo le opacità dove testo piccolo cadeva sotto 4,5:1. Light: card 10→18, serie 15→20.
-// Dark: card 10→40, serie 15→50, controllo 20→50 (i riflessi oro chiari dello sfondo scuro passano sotto le card).
-// Per tornare ai valori di partenza basta usare specs: SPECS nei due temi.
 const MATERIAL_LIGHT: MaterialTheme = {
   tint: '255,255,255', edge: '255,255,255', glow: '255,255,255', shadow: '32,33,36',
   reflex: 0.5, edgeStrength: 0.6,
   bodyReflexTop: 0.22, bodyReflexBottom: 0.10, specular: 0.95,
   innerLight: 0.70, innerGlow: 0.16, innerDark: 0.07, border: 0.55,
   shadowFar: 0.10, shadowNear: 0.06,
-  specs: { ...SPECS, card: { ...SPECS.card, opacity: 18 }, series: { ...SPECS.series, opacity: 20 } },
+  tiers: {
+    clear: { blur: 20, opacity: 10 },
+    balanced: { blur: 30, opacity: 20 },
+    dense: { blur: 50, opacity: 35 },
+  },
+  text: { ink: '#202124', soft: '#4A4A4A', accent: '#6E5130', halo: 'rgba(255,255,255,0.85)', haloRadius: 10, scrim: '255,255,255', scrimAlpha: 0, scrimBleed: 0 },
 };
 
 const MATERIAL_DARK: MaterialTheme = {
   tint: '17,21,23', edge: '255,255,255', glow: '212,174,118', shadow: '0,0,0',
   reflex: 0.5, edgeStrength: 0.6,
-  bodyReflexTop: 0.10, bodyReflexBottom: 0.05, specular: 0.55,
-  innerLight: 0.22, innerGlow: 0.06, innerDark: 0.40, border: 0.16,
+  bodyReflexTop: 0.06, bodyReflexBottom: 0.03, specular: 0.55,
+  innerLight: 0.22, innerGlow: 0.04, innerDark: 0.40, border: 0.16,
   shadowFar: 0.38, shadowNear: 0.30,
-  specs: { ...SPECS, card: { ...SPECS.card, opacity: 40 }, series: { ...SPECS.series, opacity: 50 }, chip: { ...SPECS.chip, opacity: 50 } },
+  tiers: {
+    clear: { blur: 20, opacity: 10 },
+    balanced: { blur: 30, opacity: 20 },
+    dense: { blur: 50, opacity: 45 },
+  },
+  text: { ink: '#F4F4F2', soft: '#DAD6CF', accent: '#E2C28F', halo: 'rgba(8,10,12,0.9)', haloRadius: 10, scrim: '17,21,23', scrimAlpha: 0.6, scrimBleed: 12 },
 };
+
+/** Specifica completa di un componente nel tema dato. */
+function materialSpec(m: MaterialTheme, kind: MaterialKind): MaterialSpec {
+  const c = COMPONENTS[kind];
+  return { ...m.tiers[c.tier], ...c };
+}
 
 /**
  * Preferenza grafica globale (predisposta, senza interfaccia: il nuovo Profilo è C07).
@@ -1492,7 +1512,7 @@ function blurProps(blur: number, os: string): { intensity: number; blurReduction
 }
 
 /** Opacità complessiva percepita (tinta nativa Android + tinta propria), per il report. */
-function effectiveOpacity(spec: MaterialSpec, dark: boolean, os: string): number {
+function effectiveOpacity(spec: TierSpec, dark: boolean, os: string): number {
   const native = os === 'android' ? (blurProps(spec.blur, os).intensity / 100) * (dark ? 0.69 : 0.78) : 0;
   return Math.round((1 - (1 - native) * (1 - spec.opacity / 100)) * 100);
 }
@@ -1528,7 +1548,7 @@ const LE_DARK: LETokens = {
   glassTint: 'rgba(28,30,34,0.72)', navTint: 'rgba(28,30,34,0.96)', glassBorder: 'rgba(255,255,255,0.20)', glassHighlight: 'rgba(212,174,118,0.30)',
   shadow: 'rgba(0,0,0,0.26)', veil: 'rgba(17,21,23,0.12)',
 };
-const LE_RADIUS = { panel: 24, card: 18, search: 18, nav: 28, floating: 24, modal: 28, chip: 14 } as const;
+const LE_RADIUS = { panel: 24, card: 18, series: 20, search: 18, nav: 28, floating: 24, modal: 28 } as const;
 const LE_TYPE = {
   brand: { fontSize: 32, fontWeight: '800' as const, letterSpacing: -0.6 },
   page: { fontSize: 28, fontWeight: '700' as const },
@@ -1547,6 +1567,23 @@ type BlurTarget = RefObject<ComponentRef<typeof View> | null>;
 interface GlassCtxValue { t: LETokens; m: MaterialTheme; wallpaper: WallpaperId; opaque: boolean; blurTarget: BlurTarget }
 const GlassCtx = createContext<GlassCtxValue>({ t: LE_DARK, m: MATERIAL_DARK, wallpaper: DEFAULT_WALLPAPER, opaque: true, blurTarget: { current: null } });
 const useGlass = () => useContext(GlassCtx);
+
+/**
+ * Stili del testo della Home (P000-C02 v0.0.2). Sul vetro: colori dedicati del materiale e alone morbido
+ * (protezione cromatica localizzata), tolto con le superfici opache. Sullo sfondo (titoli di sezione e
+ * collegamenti): alone sempre presente, perché lo sfondo resta visibile anche in modalità opaca.
+ */
+function useGlassText() {
+  const { m, opaque } = useGlass();
+  const halo = (on: boolean): TextStyle => (on ? { textShadowColor: m.text.halo, textShadowRadius: m.text.haloRadius, textShadowOffset: { width: 0, height: 0 } } : {});
+  return {
+    ink: { color: m.text.ink, ...halo(!opaque) } as TextStyle,
+    soft: { color: m.text.soft, ...halo(!opaque) } as TextStyle,
+    accent: { color: m.text.accent, ...halo(!opaque) } as TextStyle,
+    wallInk: { color: m.text.ink, ...halo(true) } as TextStyle,
+    wallAccent: { color: m.text.accent, ...halo(true) } as TextStyle,
+  };
+}
 
 /** Trasparenze ridotte dal sistema (iOS) oppure "?opaco=1" nell'anteprima web: superfici opache. */
 function useReduceTransparency(): boolean {
@@ -1585,7 +1622,7 @@ function GlassSurface({ variant = 'card', style, children }: SurfaceProps) {
 
 function CrystalSurface({ kind, style, children }: { kind: MaterialKind; style?: StyleProp<ViewStyle>; children?: React.ReactNode }) {
   const { t, m, opaque, blurTarget } = useGlass();
-  const spec = m.specs[kind];
+  const spec = materialSpec(m, kind);
   const r = spec.radius, rf = m.reflex, e = m.edgeStrength;
   const float = spec.elevation === 'float';
   const full = { position: 'absolute' as const, top: 0, left: 0, right: 0, bottom: 0, borderRadius: r };
@@ -1647,11 +1684,11 @@ const GlassSeries = (p: { style?: StyleProp<ViewStyle>; children?: React.ReactNo
 function GlassSearch({ value, onChange, onSubmit, onScan, scanIcon, placeholder }: {
   value: string; onChange: (v: string) => void; onSubmit: () => void; onScan: () => void; scanIcon: React.ReactNode; placeholder: string;
 }) {
-  const { t } = useGlass();
+  const { m } = useGlass();
   return (
     <GlassSurface variant="search" style={{ flexDirection: 'row', alignItems: 'center', marginHorizontal: 16 }}>
       <TextInput value={value} onChangeText={onChange} onSubmitEditing={onSubmit} returnKeyType="search" placeholder={placeholder}
-        placeholderTextColor={t.softText} style={{ flex: 1, color: t.ink, fontSize: 15, paddingHorizontal: 16, minHeight: 52, position: 'relative' }} />
+        placeholderTextColor={m.text.soft} style={{ flex: 1, color: m.text.ink, fontSize: 15, paddingHorizontal: 16, minHeight: 52, position: 'relative' }} />
       <Pressable onPress={onScan} style={{ width: 52, height: 52, alignItems: 'center', justifyContent: 'center' }} accessibilityLabel="Scansiona il codice di un volume">
         {scanIcon}
       </Pressable>
@@ -1659,14 +1696,34 @@ function GlassSearch({ value, onChange, onSubmit, onScan, scanIcon, placeholder 
   );
 }
 
-/** Piccolo controllo in vetro per i collegamenti "Vedi tutti/tutte". */
-function GlassLink({ label, onPress }: { label: string; onPress: () => void }) {
-  const { t } = useGlass();
+/**
+ * Protezione cromatica localizzata: velo sfumato della tinta del vetro dietro un blocco di testo.
+ * Sul vetro uniforme quasi non si vede; separa il testo solo dove la superficie passa sopra un riflesso chiaro.
+ * wall = testo direttamente sullo sfondo (resta anche con le superfici opache).
+ */
+function TextGuard({ wall = false, style, children }: { wall?: boolean; style?: StyleProp<ViewStyle>; children?: React.ReactNode }) {
+  const { m, opaque } = useGlass();
+  const on = m.text.scrimAlpha > 0 && (wall || !opaque);
+  const e = m.text.scrimBleed, c = m.text.scrim, al = m.text.scrimAlpha;
   return (
-    <Pressable onPress={onPress} hitSlop={8} accessibilityRole="link" style={{ minHeight: 48, justifyContent: 'center' }}>
-      <GlassSurface variant="chip" style={{ paddingHorizontal: 12, paddingVertical: 6 }}>
-        <Text style={{ color: t.accentText, fontSize: 13, fontWeight: '600' }}>{label}</Text>
-      </GlassSurface>
+    <View style={style}>
+      {on ? (
+        // Ellisse sfumata (gradiente radiale): nessun bordo netto; sconfina di poco oltre il testo, dentro il margine della superficie.
+        <View pointerEvents="none" style={{ position: 'absolute', top: -e, bottom: -e, left: -e, right: -e,
+          backgroundImage: `radial-gradient(farthest-side, rgba(${c},${al}) 0%, rgba(${c},${al}) 68%, rgba(${c},0) 100%)` }} />
+      ) : null}
+      {children}
+    </View>
+  );
+}
+
+/** HOME-C02: collegamento testuale semplice ("Vedi tutti/tutte"), senza capsula; area di tocco ≥ 48 dp. */
+function SectionLink({ label, onPress }: { label: string; onPress: () => void }) {
+  const tx = useGlassText();
+  return (
+    <Pressable onPress={onPress} hitSlop={{ top: 4, bottom: 4, left: 12, right: 8 }} accessibilityRole="link"
+      style={({ pressed }) => ({ minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'flex-end', paddingLeft: 8, opacity: pressed ? 0.6 : 1 })}>
+      <TextGuard wall><Text style={[{ fontSize: 14, fontWeight: '600', position: 'relative' }, tx.wallAccent]}>{label}</Text></TextGuard>
     </Pressable>
   );
 }
@@ -2295,8 +2352,10 @@ function Home({ items, onOpen, onOpenSeries, onSearch, onScan, onOpenLibrary, on
 }) {
   // P000 Champagne Crystal: stessi contenuti e stesso ordine della Home approvata, con materiali in vetro.
   const { t } = useGlass();
+  const tx = useGlassText();
   const insets = useInsets();
   const [q, setQ] = useState('');
+  const [coverNote, setCoverNote] = useState(false);
   const series = useMemo(() => buildSeries(items), [items]);
   const st = useMemo(() => collectionStats(items, series), [items, series]);
   const recent = useMemo(() => [...items].sort((a, b) => b.addedAt.localeCompare(a.addedAt)).slice(0, 12), [items]);
@@ -2304,18 +2363,31 @@ function Home({ items, onOpen, onOpenSeries, onSearch, onScan, onOpenLibrary, on
   const stats: [string, string, () => void][] = [
     [String(st.volumes), 'Volumi', onOpenLibrary], [String(st.series), 'Serie', onOpenSeriesList], [String(st.complete), 'Serie complete', onOpenSeriesList],
   ];
-  const meta = { ...LE_TYPE.meta, color: t.softText };
+  const meta = { ...LE_TYPE.meta, ...tx.soft };
   const coverShadow = { boxShadow: `0px 3px 8px ${t.dark ? 'rgba(0,0,0,0.35)' : 'rgba(32,33,36,0.18)'}`, borderRadius: 5 };
-  const money = (label: string, v: number, accent = false) => (
-    <View key={label} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 12 }}>
-      <Text style={meta}>{label}</Text>
-      <Text style={{ color: accent ? t.accentText : t.ink, fontWeight: '700', fontSize: accent ? 19 : 16 }}>{formatEuro(v)}</Text>
+  const money = (label: string, v: number, accent = false, info?: React.ReactNode) => (
+    <View key={label} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: info ? 0 : 12, minHeight: info ? 48 : undefined }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1 }}>
+        <Text style={meta}>{label}</Text>
+        {info}
+      </View>
+      <Text style={[{ fontWeight: '700', fontSize: accent ? 19 : 16 }, accent ? tx.accent : tx.ink]}>{formatEuro(v)}</Text>
     </View>
+  );
+  // HOME-C01: la spiegazione del valore di copertina si apre dall'icona informativa (testo invariato).
+  const coverInfo = (
+    <Pressable onPress={() => setCoverNote(v => !v)} hitSlop={{ top: 12, bottom: 12, left: 6, right: 12 }}
+      accessibilityRole="button" accessibilityLabel="Che cos'è il valore di copertina" accessibilityState={{ expanded: coverNote }} aria-expanded={coverNote}
+      style={{ width: 36, height: 48, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, borderColor: tx.soft.color, alignItems: 'center', justifyContent: 'center' }}>
+        <Text style={{ color: tx.soft.color, fontSize: 11, fontWeight: '700', lineHeight: 13 }}>i</Text>
+      </View>
+    </Pressable>
   );
   const head = (title: string, link?: string, go?: () => void) => (
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginHorizontal: 16, marginTop: 22, marginBottom: 8, minHeight: 48 }}>
-      <Text style={{ ...LE_TYPE.section, color: t.ink }}>{title}</Text>
-      {link && go ? <GlassLink label={link} onPress={go} /> : null}
+      <TextGuard wall style={{ flexShrink: 1 }}><Text style={{ ...LE_TYPE.section, ...tx.wallInk, position: 'relative' }}>{title}</Text></TextGuard>
+      {link && go ? <SectionLink label={link} onPress={go} /> : null}
     </View>
   );
 
@@ -2331,16 +2403,17 @@ function Home({ items, onOpen, onOpenSeries, onSearch, onScan, onOpenLibrary, on
         <View style={{ flexDirection: 'row' }}>
           {stats.map(([n, label, go]) => (
             <Pressable key={label} onPress={go} style={{ flex: 1, minHeight: 48 }} accessibilityLabel={`${label}: ${n}`}>
-              <Text style={{ ...LE_TYPE.number, color: t.ink }}>{n}</Text>
+              <Text style={{ ...LE_TYPE.number, ...tx.ink }}>{n}</Text>
               <Text style={meta}>{label}</Text>
             </Pressable>
           ))}
         </View>
         <View style={{ height: 1, backgroundColor: t.border, marginTop: 12, opacity: 0.8 }} />
-        {money('Valore di copertina*', st.coverValue, true)}
+        <View style={{ height: 6 }} />
+        {money('Valore di copertina', st.coverValue, true, coverInfo)}
+        {coverNote ? <Text style={{ ...meta, fontSize: 12, marginTop: 2 }}>Somma dei prezzi stampati sui volumi: non è il valore di mercato.</Text> : null}
         {st.paidCount ? money(`Speso (${st.paidCount} ${st.paidCount === 1 ? 'prezzo confermato' : 'prezzi confermati'})`, st.paid) : null}
         {st.marketCount ? money(`Valore di mercato (${st.marketCount} ${st.marketCount === 1 ? 'stima' : 'stime'} tue)`, st.market) : null}
-        <Text style={{ ...meta, fontSize: 12, marginTop: 10 }}>* Somma dei prezzi stampati sui volumi: non è il valore di mercato.</Text>
       </GlassPanel>
 
       {head('Aggiunti recentemente', items.length ? 'Vedi tutti' : undefined, onOpenLibrary)}
@@ -2348,19 +2421,21 @@ function Home({ items, onOpen, onOpenSeries, onSearch, onScan, onOpenLibrary, on
         <GlassPanel style={{ marginHorizontal: 16, padding: 14, flexDirection: 'row', gap: 14, alignItems: 'center' }}>
           <Pressable onPress={onScan} accessibilityLabel="Aggiungi volume"
             style={{ width: 96, height: 144, borderRadius: 6, borderWidth: 1.5, borderStyle: 'dashed', borderColor: t.border, alignItems: 'center', justifyContent: 'center', gap: 4 }}>
-            <Text style={{ color: t.accentText, fontSize: 28, fontWeight: '300' }}>+</Text>
+            <Text style={{ ...tx.accent, fontSize: 28, fontWeight: '300' }}>+</Text>
             <Text style={{ ...meta, fontSize: 12, textAlign: 'center' }}>Aggiungi{'\n'}volume</Text>
           </Pressable>
-          <Text style={{ ...LE_TYPE.body, color: t.softText, flex: 1 }}>Inquadra il codice a barre sul retro di un libro, manga o fumetto. Senza codice puoi usare le foto.</Text>
+          <Text style={{ ...LE_TYPE.body, ...tx.soft, flex: 1 }}>Inquadra il codice a barre sul retro di un libro, manga o fumetto. Senza codice puoi usare le foto.</Text>
         </GlassPanel>
       ) : (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingHorizontal: 16, paddingBottom: 8 }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 28 }} style={{ marginTop: -12, marginBottom: -20 }}>
           {recent.map(i => (
             <Pressable key={i.id} onPress={() => onOpen(i)}>
               <GlassCard style={{ padding: 8, width: 114 }}>
                 <View style={coverShadow}><Cover item={i} width={96} radius={5} /></View>
-                <Text numberOfLines={1} style={{ ...LE_TYPE.volume, color: t.ink, marginTop: 8 }}>{seriesName(i) ?? i.title}</Text>
-                <Text numberOfLines={1} style={{ ...meta, fontSize: 12 }}>{[i.issueNumber != null ? `Vol. ${i.issueNumber}` : null, kindLabel(i.kind)].filter(Boolean).join(' · ')}</Text>
+                <TextGuard style={{ marginTop: 8 }}>
+                  <Text numberOfLines={1} style={{ ...LE_TYPE.volume, ...tx.ink, position: 'relative' }}>{seriesName(i) ?? i.title}</Text>
+                <Text numberOfLines={1} style={{ ...meta, fontSize: 12, position: 'relative' }}>{[i.issueNumber != null ? `Vol. ${i.issueNumber}` : null, kindLabel(i.kind)].filter(Boolean).join(' · ')}</Text>
+                </TextGuard>
               </GlassCard>
             </Pressable>
           ))}
@@ -2375,15 +2450,15 @@ function Home({ items, onOpen, onOpenSeries, onSearch, onScan, onOpenLibrary, on
           <Pressable key={x.key} onPress={() => onOpenSeries(x.key)} style={{ marginHorizontal: 16, marginBottom: 10 }}>
             <GlassSeries style={{ flexDirection: 'row', gap: 14, alignItems: 'center', padding: 12 }}>
               <View style={{ ...coverShadow, borderRadius: 4 }}><Cover item={first} width={46} radius={4} /></View>
-              <View style={{ flex: 1 }}>
-                <Text style={{ ...LE_TYPE.volume, fontSize: 16, color: t.ink }} numberOfLines={1}>{x.name}</Text>
+              <TextGuard style={{ flex: 1 }}>
+                <Text style={{ ...LE_TYPE.volume, fontSize: 16, ...tx.ink }} numberOfLines={1}>{x.name}</Text>
                 {x.publisher ? <Text style={{ ...meta, fontSize: 12 }} numberOfLines={1}>{x.publisher}</Text> : null}
-                <Text style={{ color: t.accentText, fontWeight: '600', fontSize: 13, marginTop: 4 }}>{x.ownedCount} / {x.total}{x.totalKnown ? '' : '+'} volumi · {pct}%</Text>
+                <Text style={{ ...tx.accent, fontWeight: '600', fontSize: 13, marginTop: 4 }}>{x.ownedCount} / {x.total}{x.totalKnown ? '' : '+'} volumi · {pct}%</Text>
                 <View style={{ height: 4, backgroundColor: t.border, borderRadius: 2, overflow: 'hidden', marginTop: 6 }}>
                   <View style={{ height: 4, width: `${Math.max(pct, 2)}%`, backgroundColor: t.accent, borderRadius: 2 }} />
                 </View>
                 {x.totalKnown && x.missing.length ? <Text style={{ ...meta, fontSize: 12, marginTop: 4 }}>{x.missing.length} mancanti</Text> : null}
-              </View>
+              </TextGuard>
             </GlassSeries>
           </Pressable>
         );
