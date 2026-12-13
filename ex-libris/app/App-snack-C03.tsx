@@ -1438,7 +1438,8 @@ const COMPONENTS: Record<MaterialKind, { tier: MaterialTier; radius: number; ele
 
 /**
  * P000-C03 · Supporto Crystal Clear delle copertine (card dei volumi della Home).
- * La copertina tiene le proporzioni reali dentro uno spazio fisso coverWidth × coverWidth·slotRatio, appoggiata in basso.
+ * Area di riferimento uniforme coverWidth × coverWidth·slotRatio (96 × 144): la copertina vi sta intera e centrata,
+ * senza deformazioni né ritagli (v0.0.2: centrata, non più appoggiata in basso).
  */
 const COVER_SUPPORT = {
   /** Margine interno tra cornice in cristallo e copertina (prima 8). */
@@ -1448,10 +1449,12 @@ const COVER_SUPPORT = {
   coverRadius: 5,
   /** Rientro del testo rispetto al margine della copertina, per non toccare la cornice. */
   textInset: 4,
-  /** Spazio tra copertina e titolo. */
-  gap: 8,
+  /** Spazio tra area copertina e titolo (v0.0.1: 8). */
+  gap: 6,
+  /** Righe massime del titolo: la seconda compare solo se serve. */
   titleLines: 2,
   titleLineHeight: 19,
+  metaLineHeight: 16,
 } as const;
 
 /** Testo sopra il vetro e sopra lo sfondo: colori dedicati e protezione cromatica localizzata (alone morbido). */
@@ -1790,8 +1793,8 @@ function Wallpaper({ id, dark, width, height, veil = true, blurSource = false }:
 const RATIOS = new Map<string, number>();
 
 /**
- * natural (P000-C03, solo card della Home): la copertina mantiene le sue proporzioni reali dentro uno spazio
- * fisso width × width·1,5, appoggiata in basso e centrata; niente ritagli. frame = stile del riquadro visibile
+ * natural (P000-C03, solo card della Home): area di riferimento fissa width × width·1,5; la fotografia vi sta intera,
+ * centrata, nelle proporzioni del file (non del volume fisico); niente ritagli né deformazioni. frame = stile del riquadro visibile
  * della copertina (es. ombra), così l'ombra segue la copertina e non lo spazio vuoto.
  */
 function Cover({ item, width, radius = 6, natural = false, frame }: {
@@ -1815,7 +1818,7 @@ function Cover({ item, width, radius = 6, natural = false, frame }: {
     const w = r > 1.5 ? Math.round(height / r) : width;
     const h = r > 1.5 ? height : Math.round(width * r);
     return (
-      <View style={{ width, height, justifyContent: 'flex-end', alignItems: 'center' }}>
+      <View style={{ width, height, justifyContent: 'center', alignItems: 'center' }}>
         <View style={[{ width: w, height: h, borderRadius: radius, backgroundColor: '#2B2E34' }, frame]}>
           <Image source={{ uri }} onError={() => setFailed(true)} resizeMode="contain" style={{ width: w, height: h, borderRadius: radius }} />
         </View>
@@ -2482,16 +2485,15 @@ function Home({ items, onOpen, onOpenSeries, onSearch, onScan, onOpenLibrary, on
       ) : (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 28 }} style={{ marginTop: -12, marginBottom: -20 }}>
           {recent.map(i => (
-            <Pressable key={i.id} onPress={() => onOpen(i)} accessibilityLabel={[i.title, i.issueNumber != null ? `volume ${i.issueNumber}` : null, kindLabel(i.kind)].filter(Boolean).join(', ')}>
-              {/* P000-C03: supporto Crystal Clear con margine di 4 dp; copertina in proporzioni reali, sopra il vetro e senza filtri. */}
-              <GlassCard style={{ padding: COVER_SUPPORT.inset, width: COVER_SUPPORT.coverWidth + COVER_SUPPORT.inset * 2 }}>
+            <Pressable key={i.id} onPress={() => onOpen(i)} style={{ alignSelf: 'stretch' }} accessibilityLabel={[i.title, i.issueNumber != null ? `volume ${i.issueNumber}` : null, kindLabel(i.kind)].filter(Boolean).join(', ')}>
+              {/* P000-C03: supporto Crystal Clear (margine 4 dp); la copertina sta intera e centrata nell'area fissa 96 × 144, sopra il vetro e senza filtri. */}
+              <GlassCard style={{ padding: COVER_SUPPORT.inset, width: COVER_SUPPORT.coverWidth + COVER_SUPPORT.inset * 2, flexGrow: 1 }}>
                 <Cover item={i} width={COVER_SUPPORT.coverWidth} radius={COVER_SUPPORT.coverRadius} natural frame={coverShadow} />
                 <TextGuard maxTop={COVER_SUPPORT.gap - 2} style={{ marginTop: COVER_SUPPORT.gap, paddingHorizontal: COVER_SUPPORT.textInset, paddingBottom: COVER_SUPPORT.textInset }}>
-                  {/* C03-003: titolo bibliografico (mai il nome della serie al suo posto), fino a 2 righe; numero e categoria separati. */}
-                  <Text numberOfLines={COVER_SUPPORT.titleLines} style={{ ...LE_TYPE.volume, lineHeight: COVER_SUPPORT.titleLineHeight, minHeight: COVER_SUPPORT.titleLineHeight * COVER_SUPPORT.titleLines, ...tx.ink, position: 'relative' }}>{i.title}</Text>
-                  {/* C03-004: righe fisse (numero, categoria) così le card restano allineate anche senza numero. */}
-                  <Text numberOfLines={1} style={{ ...meta, fontSize: 12, lineHeight: 16, minHeight: 16, marginTop: 2, position: 'relative' }}>{i.issueNumber != null ? `Vol. ${i.issueNumber}` : ''}</Text>
-                  <Text numberOfLines={1} style={{ ...meta, fontSize: 12, lineHeight: 16, position: 'relative' }}>{kindLabel(i.kind)}</Text>
+                  {/* C03-R03: titolo bibliografico fino a 2 righe, senza righe vuote riservate; le card della riga hanno comunque la stessa altezza (si allineano alla più alta). */}
+                  <Text numberOfLines={COVER_SUPPORT.titleLines} style={{ ...LE_TYPE.volume, lineHeight: COVER_SUPPORT.titleLineHeight, ...tx.ink, position: 'relative' }}>{i.title}</Text>
+                  {/* Numero e categoria nello stesso testo («Vol. 2 · Manga»); va a capo solo se non ci sta. */}
+                  <Text numberOfLines={2} style={{ ...meta, fontSize: 12, lineHeight: COVER_SUPPORT.metaLineHeight, marginTop: 2, position: 'relative' }}>{[i.issueNumber != null ? `Vol. ${i.issueNumber}` : null, kindLabel(i.kind)].filter(Boolean).map(x => x!.replace(/ /g, '\u00A0')).join('\u00A0· ')}</Text>
                 </TextGuard>
               </GlassCard>
             </Pressable>
