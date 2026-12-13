@@ -2650,7 +2650,7 @@ function Home({ items, onOpen, onOpenSeries, onSearch, onScan, onOpenLibrary, on
         <Text style={meta} maxFontSizeMultiplier={M}>{label}</Text>
         {info}
       </View>
-      <Text maxFontSizeMultiplier={TYPE.money.maxScale} style={[ty.money, accent ? tx.accent : tx.ink, { marginLeft: SPACE.s }]}>{v == null ? '—' : formatEuro(v)}</Text>
+      <Text maxFontSizeMultiplier={TYPE.money.maxScale} style={[ty.money, accent ? tx.accent : tx.ink, { marginLeft: SPACE.s, flexShrink: 0 }]}>{v == null ? '—' : formatEuro(v).replace(/ /g, '\u00A0')}</Text>
     </View>
   );
   // HOME-C01: la spiegazione del valore di copertina si apre dall'icona informativa (testo invariato).
